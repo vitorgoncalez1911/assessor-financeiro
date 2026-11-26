@@ -365,7 +365,7 @@ details.sub>summary .linha-cat .valor{font-weight:500}
         <h2 style="margin-top:28px">Cadastrar novo cartão</h2>
         <div class="card" style="max-width:640px">
           <div class="linha-form">
-            <div><label for="nc-apelido">Apelido</label><input id="nc-apelido" type="text" placeholder="Ex.: Itaú Azul Giovanna"></div>
+            <div><label for="nc-apelido">Apelido</label><input id="nc-apelido" type="text" placeholder="Ex.: Itaú Azul"></div>
             <div><label for="nc-banco">Banco</label><input id="nc-banco" type="text" placeholder="Ex.: Itaú, C6 Bank, Nubank"></div>
           </div>
           <div class="linha-form">
@@ -490,15 +490,23 @@ const inicial = nome => nome ? nome.trim().charAt(0).toUpperCase() : "?";
 const classePessoa = nome => ({ V:"v", G:"g" }[inicial(nome)] || "x");
 const FORMAS = { pix:"Pix", boleto:"Boleto", debito:"Débito", dinheiro:"Dinheiro", transferencia:"Transferência", receita:"Receita" };
 const PERIODOS = { mensal:"todo mês", bimestral:"a cada 2 meses", trimestral:"a cada 3 meses", semestral:"a cada 6 meses", anual:"todo ano" };
+function donoConta(conta){
+  return conta && conta.titular_id
+    ? ((pessoas.find(p => p.id === conta.titular_id) || {}).nome || null)
+    : null;
+}
+// "Itaú Azul · Giovanna" — o apelido sozinho não diz de quem é o cartão
+function nomeConta(conta){
+  const dono = donoConta(conta);
+  return dono ? `${conta.apelido} · ${dono}` : conta.apelido;
+}
 function rotuloCartao(r){
   const conta = contas.find(c => c.id === r.conta_id);
   if (!r.conta_id && !r.conta && !conta)
     return (FORMAS[r.tipo] || "Manual") + (r.periodicidade ? ` · ↻ ${PERIODOS[r.periodicidade]}` : "");
   const apelido = (conta && conta.apelido) || r.conta || "Conta";
-  const banco = (conta && conta.instituicao) || r.instituicao;
-  // o banco sozinho é ambíguo quando há mais de um cartão dele (dois Itaú aqui)
-  const varios = banco && contas.filter(c => c.instituicao === banco).length > 1;
-  const base = (!banco || banco === "A confirmar" || varios) ? apelido : banco;
+  const dono = donoConta(conta);
+  const base = dono ? `${apelido} · ${dono}` : apelido;
   return r.final_cartao ? `${base} •${r.final_cartao}` : base;
 }
 function tagCartao(r){ return el("span", { class:"cartao-tag" }, ICONE_CARTAO(), rotuloCartao(r)); }
@@ -543,7 +551,7 @@ async function carregarTudo(){
   const { data:{ session } } = await db.auth.getSession();
   const [p, c, k, kr] = await Promise.all([
     db.from("pessoas").select("id,nome,user_id").order("nome"),
-    db.from("contas").select("id,apelido,instituicao,tipo").eq("ativa", true).order("apelido"),
+    db.from("contas").select("id,apelido,instituicao,tipo,titular_id").eq("ativa", true).order("apelido"),
     db.from("v_categorias_despesa").select("*").order("ordem_cat").order("ordem_sub"),
     db.from("categorias").select("id,nome,parent_id,tipo_fluxo,ordem,ativa")
   ]);
@@ -556,7 +564,7 @@ async function carregarTudo(){
   categoriasRec = kr.data.filter(x => paiRec && x.parent_id === paiRec.id && x.ativa).sort((a, b) => a.ordem - b.ordem)
     .map(x => ({ id:x.id, categoria:"Receitas", subcategoria:x.nome }));
   montarLancar(); montarNovoCartao();
-  $("imp-conta").replaceChildren(...contas.filter(x => x.tipo === "cartao").map(x => el("option", { value:x.id }, x.apelido)));
+  $("imp-conta").replaceChildren(...contas.filter(x => x.tipo === "cartao").map(x => el("option", { value:x.id }, nomeConta(x))));
   montarFiltroPessoa();
   await carregarPeriodos();
   carregarFila();
@@ -1099,8 +1107,8 @@ async function carregarCartoes(){
     const bloco = el("div", { style:"padding:12px 0;border-top:1px solid var(--linha)" },
       el("div", { class:"registro", style:"border:0;padding:0 0 6px" },
         el("span", { class:`quem ${classePessoa(info.titular)}`, style:"cursor:default", "aria-hidden":"true" }, inicial(info.titular)),
-        el("div", { class:"desc" }, el("strong", {}, info.apelido),
-          el("span", {}, `${info.instituicao || "banco não informado"} · vence dia ${info.dia_vencimento || "?"} · titular ${info.titular || "?"}`))));
+        el("div", { class:"desc" }, el("strong", {}, info.titular ? `${info.apelido} · ${info.titular}` : info.apelido),
+          el("span", {}, `${info.instituicao || "banco não informado"} · vence dia ${info.dia_vencimento || "?"}`))));
     if (!finais.length) bloco.append(el("p", { class:"dica", style:"margin-left:36px" }, "Nenhum final cadastrado. Use o formulário abaixo para acrescentar."));
     for (const f of finais){
       const chips = el("div", { class:"segmentos" }, ...pessoas.map(p =>
@@ -1125,7 +1133,7 @@ $("nc-salvar").addEventListener("click", async () => {
   avisar("");
   const apelido = $("nc-apelido").value.trim(), banco = $("nc-banco").value.trim();
   const venc = parseInt($("nc-venc").value, 10);
-  if (!apelido){ $("nc-apelido").focus(); return avisar("Dê um apelido ao cartão. Ex.: Itaú Azul Giovanna."); }
+  if (!apelido){ $("nc-apelido").focus(); return avisar("Dê um apelido ao cartão. Ex.: Itaú Azul."); }
   if (!(venc >= 1 && venc <= 31)){ $("nc-venc").focus(); return avisar("Informe o dia do vencimento, de 1 a 31."); }
   $("nc-salvar").disabled = true;
   const nova = await db.from("contas").insert({ apelido, tipo:"cartao", instituicao: banco || null, titular_id: ncQuem, dia_vencimento: venc }).select("id").single();
@@ -1136,9 +1144,9 @@ $("nc-salvar").addEventListener("click", async () => {
   }
   $("nc-salvar").disabled = false;
   $("nc-apelido").value = ""; $("nc-banco").value = ""; $("nc-venc").value = ""; $("nc-finais").value = "";
-  const { data } = await db.from("contas").select("id,apelido,instituicao,tipo").eq("ativa", true).order("apelido");
+  const { data } = await db.from("contas").select("id,apelido,instituicao,tipo,titular_id").eq("ativa", true).order("apelido");
   contas = data || contas;
-  $("imp-conta").replaceChildren(...contas.filter(x => x.tipo === "cartao").map(x => el("option", { value:x.id }, x.apelido)));
+  $("imp-conta").replaceChildren(...contas.filter(x => x.tipo === "cartao").map(x => el("option", { value:x.id }, nomeConta(x))));
   carregarCartoes();
 });
 
