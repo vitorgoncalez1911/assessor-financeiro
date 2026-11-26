@@ -451,6 +451,7 @@ const brl0 = new Intl.NumberFormat("pt-BR", { style:"currency", currency:"BRL", 
 const dataBR = s => s ? s.slice(8,10) + "/" + s.slice(5,7) : "";
 const MESES = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
 const nomeMes = iso => { const [a,m] = iso.split("-"); return `${MESES[+m-1]} de ${a}`; };
+const mesCurto = iso => `${MESES[+iso.slice(5,7)-1].slice(0,3)}/${iso.slice(2,4)}`;
 const Maiusc = s => s.charAt(0).toUpperCase() + s.slice(1);
 const addMes = (iso, k) => { const [a,m] = iso.split("-").map(Number); const t = a*12 + (m-1) + k; return `${Math.floor(t/12)}-${String(t%12+1).padStart(2,"0")}-01`; };
 const semAcento = s => (s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
@@ -490,9 +491,14 @@ const classePessoa = nome => ({ V:"v", G:"g" }[inicial(nome)] || "x");
 const FORMAS = { pix:"Pix", boleto:"Boleto", debito:"Débito", dinheiro:"Dinheiro", transferencia:"Transferência", receita:"Receita" };
 const PERIODOS = { mensal:"todo mês", bimestral:"a cada 2 meses", trimestral:"a cada 3 meses", semestral:"a cada 6 meses", anual:"todo ano" };
 function rotuloCartao(r){
-  if (!r.conta_id) return (FORMAS[r.tipo] || "Manual") + (r.periodicidade ? ` · ↻ ${PERIODOS[r.periodicidade]}` : "");
   const conta = contas.find(c => c.id === r.conta_id);
-  const base = conta && conta.instituicao && conta.instituicao !== "A confirmar" ? conta.instituicao : (conta ? conta.apelido : (r.conta || "Conta"));
+  if (!r.conta_id && !r.conta && !conta)
+    return (FORMAS[r.tipo] || "Manual") + (r.periodicidade ? ` · ↻ ${PERIODOS[r.periodicidade]}` : "");
+  const apelido = (conta && conta.apelido) || r.conta || "Conta";
+  const banco = (conta && conta.instituicao) || r.instituicao;
+  // o banco sozinho é ambíguo quando há mais de um cartão dele (dois Itaú aqui)
+  const varios = banco && contas.filter(c => c.instituicao === banco).length > 1;
+  const base = (!banco || banco === "A confirmar" || varios) ? apelido : banco;
   return r.final_cartao ? `${base} •${r.final_cartao}` : base;
 }
 function tagCartao(r){ return el("span", { class:"cartao-tag" }, ICONE_CARTAO(), rotuloCartao(r)); }
@@ -752,9 +758,10 @@ function cartaoRevisao(it, i){
       el("div", { class:"valor-grande" }, brl.format(it.valor))),
     el("div", { class:"meta" },
       el("span", { class:`quem ${classePessoa(it.pessoa)}`, style:"cursor:default", "aria-label":`Pagou ${it.pessoa}` }, inicial(it.pessoa)),
-      dataBR(it.data_compra),
+      el("span", {}, `compra ${dataBR(it.data_compra)}`),
       tagCartao(it),
-      it.parcela_de ? `parcela ${it.parcela_num}/${it.parcela_de} · total ${brl.format(it.valor_total)}` : null,
+      it.fatura_vencimento ? el("span", {}, `fatura ${mesCurto(it.fatura_vencimento)}`) : null,
+      it.parcela_de ? el("span", {}, `parcela ${it.parcela_num}/${it.parcela_de} · total ${brl.format(it.valor_total)}`) : null,
       google));
   card.dataset.id = it.revisao_id;
   if (dup){
